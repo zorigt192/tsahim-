@@ -1,0 +1,201 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-serif: "Playfair Display", Georgia, serif;
+    --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+  }
+
+  h1, h2, h3, .font-editorial {
+    font-family: var(--font-serif);
+  }
+
+  .font-mono-data {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.editorial-dropcap::first-letter {
+  font-family: var(--font-serif);
+  font-size: 3.25rem;
+  font-weight: 700;
+  line-height: 0.85;
+  float: left;
+  margin-right: 0.65rem;
+  margin-top: 0.2rem;
+  color: #0F294A;
+}
+
+.dark .editorial-dropcap::first-letter {
+  color: #7DD3FC;
+}
+
+/* ---------------------------------------------------------- */
+/* 3D Hardcover Book & Open Book Spread Styles                */
+/* ---------------------------------------------------------- */
+.book-3d-perspective {
+  perspective: 2200px;
+}
+
+.book-3d-object {
+  transform-style: preserve-3d;
+  transform: rotateY(-18deg) rotateX(4deg);
+  transition: transform 0.55s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.book-3d-perspective:hover .book-3d-object {
+  transform: rotateY(-6deg) rotateX(1deg) translateY(-4px);
+}
+
+.book-3d-front-cover {
+  backface-visibility: hidden;
+  box-shadow:
+    inset 6px 0 14px rgba(255, 255, 255, 0.08),
+    inset -2px 0 8px rgba(0, 0, 0, 0.35),
+    18px 24px 44px rgba(7, 17, 33, 0.36);
+}
+
+.book-3d-spine {
+  transform-origin: left center;
+  transform: rotateY(-90deg) translateX(-34px);
+  width: 34px;
+}
+
+.book-3d-pages-thickness {
+  transform: translateZ(-16px) translateX(10px) translateY(6px);
+  box-shadow:
+    1px 1px 0 #e2e8f0,
+    2px 2px 0 #cbd5e1,
+    3px 3px 0 #f1f5f9,
+    4px 4px 0 #cbd5e1,
+    5px 5px 0 #e2e8f0,
+    6px 6px 0 #94a3b8;
+}
+
+.dark .book-3d-pages-thickness {
+  box-shadow:
+    1px 1px 0 #1e293b,
+    2px 2px 0 #0f172a,
+    3px 3px 0 #334155,
+    4px 4px 0 #0f172a,
+    5px 5px 0 #1e293b,
+    6px 6px 0 #020617;
+}
+
+/* Open 3D Book Binding & Layered Paper Edges */
+.open-book-binding {
+  box-shadow:
+    0 24px 54px -12px rgba(10, 29, 55, 0.25),
+    0 6px 18px -4px rgba(10, 29, 55, 0.14);
+}
+
+.dark .open-book-binding {
+  box-shadow:
+    0 28px 60px -12px rgba(0, 0, 0, 0.72),
+    0 6px 20px -4px rgba(0, 0, 0, 0.5);
+}
+
+.open-book-left-page {
+  background: linear-gradient(
+    to right,
+    #f1ede4 0%,
+    #fbf9f4 6%,
+    #fcfbf8 91%,
+    #e9e4d9 100%
+  );
+  box-shadow:
+    -4px 0 0 #e2ddd2,
+    -8px 0 0 #f4f1ea,
+    -11px 0 0 #d5cfc2;
+}
+
+.dark .open-book-left-page {
+  background: linear-gradient(
+    to right,
+    #0a1526 0%,
+    #0e1b30 8%,
+    #0f1f36 90%,
+    #08111f 100%
+  );
+  box-shadow:
+    -4px 0 0 #0a1628,
+    -8px 0 0 #16243a,
+    -11px 0 0 #050d1a;
+}
+
+.open-book-right-page {
+  background: linear-gradient(
+    to right,
+    #e6e0d4 0%,
+    #fdfcf9 5%,
+    #fcfbf7 95%,
+    #efeae0 100%
+  );
+  box-shadow:
+    4px 0 0 #e2ddd2,
+    8px 0 0 #f4f1ea,
+    11px 0 0 #d5cfc2;
+}
+
+.dark .open-book-right-page {
+  background: linear-gradient(
+    to right,
+    #07101e 0%,
+    #0d1b2f 5%,
+    #0e1c30 95%,
+    #091425 100%
+  );
+  box-shadow:
+    4px 0 0 #0a1628,
+    8px 0 0 #16243a,
+    11px 0 0 #050d1a;
+}
+
+.open-book-spine-shadow {
+  background: linear-gradient(
+    to right,
+    rgba(15, 23, 42, 0.14) 0%,
+    rgba(15, 23, 42, 0.04) 40%,
+    rgba(255, 255, 255, 0.35) 50%,
+    rgba(15, 23, 42, 0.05) 60%,
+    rgba(15, 23, 42, 0.16) 100%
+  );
+}
+
+.dark .open-book-spine-shadow {
+  background: linear-gradient(
+    to right,
+    rgba(0, 0, 0, 0.55) 0%,
+    rgba(0, 0, 0, 0.18) 42%,
+    rgba(148, 163, 184, 0.08) 50%,
+    rgba(0, 0, 0, 0.2) 58%,
+    rgba(0, 0, 0, 0.58) 100%
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .book-3d-object {
+    transform: none !important;
+    transition: none !important;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
