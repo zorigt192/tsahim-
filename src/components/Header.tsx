@@ -12,6 +12,7 @@ const NAV_ITEMS: { id: AppSection; label: string }[] = [
   { id: 'chapters', label: 'Номын бүлгүүд' },
   { id: 'glossary', label: 'Тайлбар толь' },
   { id: 'sources', label: 'Эх сурвалж' },
+  { id: 'animation', label: '3D Анимаци' },
 ];
 
 export const Header: React.FC<HeaderProps> = ({ activeSection, onNavigate }) => {

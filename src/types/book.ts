@@ -1,4 +1,4 @@
-export type AppSection = 'home' | 'chapters' | 'glossary' | 'sources';
+export type AppSection = 'animation' | 'home' | 'chapters' | 'glossary' | 'sources';
 
 export interface PollutantCard {
   id: string;
