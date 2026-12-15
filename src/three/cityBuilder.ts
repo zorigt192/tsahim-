@@ -10,7 +10,9 @@ export interface CityWorld {
   gerSmokeOrigins: THREE.Vector3[];
   plantSmokeOrigins: THREE.Vector3[];
   vehicleExhaustOrigins: THREE.Vector3[];
+  wildfireOrigins: THREE.Vector3[];
   dustOrigins: THREE.Vector3[];
+  fireGlowLight: THREE.PointLight;
   vehicles: {
     group: THREE.Group;
     bodyMat: THREE.MeshStandardMaterial;
@@ -385,7 +387,106 @@ export function buildCityWorld(maxAnisotropy: number): CityWorld {
 
     plantSmokeOrigins.push(new THREE.Vector3(px + sx, py + 8.7, pz - 0.4));
   }
+
+  // Hyperbolic cooling tower beside industrial complex
+  const coolingTower = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.15, 1.75, 4.8, 16),
+    podiumMat
+  );
+  coolingTower.position.set(4.5, 2.4, 0.2);
+  coolingTower.castShadow = true;
+  plantGroup.add(coolingTower);
+  plantSmokeOrigins.push(new THREE.Vector3(px + 4.5, py + 4.9, pz + 0.2));
+
   root.add(plantGroup);
+
+  // 6b. Construction Site with Composite Tower Crane (East Industrial Edge)
+  const craneGroup = new THREE.Group();
+  const cx = 18.5;
+  const cz = 6.2;
+  const cy = groundHeightAt(cx, cz);
+  craneGroup.position.set(cx, cy, cz);
+
+  const craneMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.45, metalness: 0.4 });
+  const earthDustMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.92 });
+  disposableMats.push(craneMat, earthDustMat);
+
+  const sitePad = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.2, 4.4), earthDustMat);
+  sitePad.position.y = 0.1;
+  craneGroup.add(sitePad);
+
+  const mast = new THREE.Mesh(new THREE.BoxGeometry(0.42, 7.6, 0.42), craneMat);
+  mast.position.set(-1.4, 3.8, 0);
+  mast.castShadow = true;
+  craneGroup.add(mast);
+
+  const jib = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.32, 0.36), craneMat);
+  jib.position.set(1.2, 7.4, 0);
+  craneGroup.add(jib);
+
+  const counterWeight = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.6, 0.6), podiumMat);
+  counterWeight.position.set(-2.4, 7.3, 0);
+  craneGroup.add(counterWeight);
+
+  root.add(craneGroup);
+  dustOrigins.push(new THREE.Vector3(cx, cy + 0.4, cz));
+
+  // 6c. Agricultural Farmland Plots (Northeast Valley)
+  const farmMat = new THREE.MeshStandardMaterial({ color: 0x785a3a, roughness: 0.95 });
+  const cropRowMat = new THREE.MeshStandardMaterial({ color: 0x65a30d, roughness: 0.85 });
+  disposableMats.push(farmMat, cropRowMat);
+
+  const farmGroup = new THREE.Group();
+  const fx = 22.5;
+  const fz = -9.5;
+  farmGroup.position.set(fx, groundHeightAt(fx, fz), fz);
+
+  const fieldBed = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.14, 5.2), farmMat);
+  fieldBed.position.y = 0.07;
+  farmGroup.add(fieldBed);
+  for (let r = -2; r <= 2; r++) {
+    const row = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.16, 0.35), cropRowMat);
+    row.position.set(0, 0.18, r * 0.95);
+    farmGroup.add(row);
+  }
+  root.add(farmGroup);
+  dustOrigins.push(new THREE.Vector3(fx, groundHeightAt(fx, fz) + 0.3, fz));
+
+  // 6d. Conifer Forest & Wildfire Zone (Northwest Mountain Foothills)
+  const wildfireOrigins: THREE.Vector3[] = [];
+  const forestGroup = new THREE.Group();
+  const burntMat = new THREE.MeshStandardMaterial({ color: 0x292524, roughness: 0.9 });
+  const emberMat = new THREE.MeshStandardMaterial({
+    color: 0xf97316,
+    emissive: 0xea580c,
+    emissiveIntensity: 1.8,
+    roughness: 0.4,
+  });
+  disposableMats.push(burntMat, emberMat);
+
+  const fTreeGeo = new THREE.ConeGeometry(0.6, 2.2, 7);
+  fTreeGeo.translate(0, 1.1, 0);
+  disposableGeos.push(fTreeGeo);
+
+  for (let i = 0; i < 16; i++) {
+    const wx = -29 + (i % 4) * 2.1;
+    const wz = -15.5 - Math.floor(i / 4) * 2.0;
+    const wy = groundHeightAt(wx, wz);
+    const isBurning = i % 3 === 0;
+    const tree = new THREE.Mesh(fTreeGeo, isBurning ? burntMat : cropRowMat);
+    tree.position.set(wx, wy, wz);
+    forestGroup.add(tree);
+    if (isBurning) {
+      const ember = new THREE.Mesh(new THREE.SphereGeometry(0.28, 8, 6), emberMat);
+      ember.position.set(wx, wy + 0.45, wz);
+      forestGroup.add(ember);
+      wildfireOrigins.push(new THREE.Vector3(wx, wy + 1.0, wz));
+    }
+  }
+  const fireGlowLight = new THREE.PointLight(0xf97316, 0, 22, 1.5);
+  fireGlowLight.position.set(-26, groundHeightAt(-26, -18) + 2.5, -18);
+  forestGroup.add(fireGlowLight);
+  root.add(forestGroup);
 
   // 7. Vehicles along the main avenues
   const wheelMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.85, metalness: 0.1 });
@@ -622,7 +723,9 @@ export function buildCityWorld(maxAnisotropy: number): CityWorld {
     gerSmokeOrigins,
     plantSmokeOrigins,
     vehicleExhaustOrigins,
+    wildfireOrigins,
     dustOrigins,
+    fireGlowLight,
     vehicles,
     windRotors,
     treesInstanced,

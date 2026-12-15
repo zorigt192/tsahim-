@@ -1,14 +1,14 @@
-// Procedural Web Audio API documentary score + environmental SFX + Mongolian TTS narration player
+// Procedural Web Audio API emotional orchestral documentary soundtrack + environmental SFX + Mongolian TTS player
 
 export class DocumentaryAudioController {
   private audioCtx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private celloOsc: OscillatorNode | null = null;
   private padOsc1: OscillatorNode | null = null;
   private padOsc2: OscillatorNode | null = null;
   private padOsc3: OscillatorNode | null = null;
   private padFilter: BiquadFilterNode | null = null;
 
-  // Environmental Sound Effect (Winter wind / urban air transitioning to light morning breeze)
   private windSource: AudioBufferSourceNode | null = null;
   private windFilter: BiquadFilterNode | null = null;
   private windGain: GainNode | null = null;
@@ -21,9 +21,10 @@ export class DocumentaryAudioController {
   private currentCleanliness = 0;
 
   private currentVoiceAudio: HTMLAudioElement | null = null;
+  private currentVoiceKey = '';
   private narrationCache = new Map<string, string>();
   private inflightRequests = new Map<string, Promise<string | null>>();
-  private activeSceneId = '';
+  private playbackGen = 0;
 
   private initAudioContext() {
     if (this.audioCtx) return;
@@ -39,11 +40,15 @@ export class DocumentaryAudioController {
 
     this.padFilter = this.audioCtx.createBiquadFilter();
     this.padFilter.type = 'lowpass';
-    this.padFilter.frequency.value = 420;
-    this.padFilter.Q.value = 0.8;
+    this.padFilter.frequency.value = 460;
+    this.padFilter.Q.value = 0.7;
     this.padFilter.connect(this.masterGain);
 
-    // Warm cinematic D-minor / F-major ambient drone chord
+    // Orchestral cello bass + warm string triad
+    this.celloOsc = this.audioCtx.createOscillator();
+    this.celloOsc.type = 'sawtooth';
+    this.celloOsc.frequency.value = 73.42; // D2 warm orchestral cello root
+
     this.padOsc1 = this.audioCtx.createOscillator();
     this.padOsc1.type = 'sine';
     this.padOsc1.frequency.value = 146.83; // D3
@@ -54,24 +59,28 @@ export class DocumentaryAudioController {
 
     this.padOsc3 = this.audioCtx.createOscillator();
     this.padOsc3.type = 'sine';
-    this.padOsc3.frequency.value = 261.63; // C4
+    this.padOsc3.frequency.value = 261.63; // C4 / F#4
 
+    const gCello = this.audioCtx.createGain();
+    gCello.gain.value = 0.09;
     const g1 = this.audioCtx.createGain();
-    g1.gain.value = 0.3;
+    g1.gain.value = 0.28;
     const g2 = this.audioCtx.createGain();
     g2.gain.value = 0.14;
     const g3 = this.audioCtx.createGain();
     g3.gain.value = 0.16;
 
+    this.celloOsc.connect(gCello).connect(this.padFilter);
     this.padOsc1.connect(g1).connect(this.padFilter);
     this.padOsc2.connect(g2).connect(this.padFilter);
     this.padOsc3.connect(g3).connect(this.padFilter);
 
+    this.celloOsc.start();
     this.padOsc1.start();
     this.padOsc2.start();
     this.padOsc3.start();
 
-    // Environmental winter wind & atmospheric breeze layer (filtered noise)
+    // Environmental atmospheric breeze & rain texture
     const sampleRate = this.audioCtx.sampleRate;
     const bufferLen = sampleRate * 3;
     const noiseBuffer = this.audioCtx.createBuffer(1, bufferLen, sampleRate);
@@ -79,9 +88,8 @@ export class DocumentaryAudioController {
     let lastOut = 0.0;
     for (let i = 0; i < bufferLen; i++) {
       const white = Math.random() * 2 - 1;
-      // Soft pink/brown noise smoothing for natural wind
       lastOut = (lastOut + 0.03 * white) / 1.03;
-      channelData[i] = lastOut * 2.2;
+      channelData[i] = lastOut * 2.1;
     }
 
     this.windSource = this.audioCtx.createBufferSource();
@@ -91,10 +99,10 @@ export class DocumentaryAudioController {
     this.windFilter = this.audioCtx.createBiquadFilter();
     this.windFilter.type = 'bandpass';
     this.windFilter.frequency.value = 340;
-    this.windFilter.Q.value = 1.4;
+    this.windFilter.Q.value = 1.3;
 
     this.windGain = this.audioCtx.createGain();
-    this.windGain.gain.value = 0.16;
+    this.windGain.gain.value = 0.14;
 
     this.windLfo = this.audioCtx.createOscillator();
     this.windLfo.type = 'sine';
@@ -115,31 +123,42 @@ export class DocumentaryAudioController {
       this.audioCtx.resume().catch(() => {});
     }
     this.isPlaying = true;
-    const targetGain = this.musicEnabled ? 0.14 : 0.0;
-    this.masterGain.gain.setTargetAtTime(targetGain, this.audioCtx.currentTime, 0.4);
+    const now = this.audioCtx.currentTime;
+    const targetGain = this.musicEnabled ? 0.15 : 0.0;
+    this.masterGain.gain.cancelScheduledValues(now);
+    this.masterGain.gain.setValueAtTime(this.masterGain.gain.value, now);
+    this.masterGain.gain.linearRampToValueAtTime(targetGain, now + 0.12);
 
     if (this.chimeTimer === null) {
       this.chimeTimer = window.setInterval(() => {
         if (this.isPlaying && this.musicEnabled) {
           this.triggerAmbientNote();
         }
-      }, 3400);
+      }, 3200);
     }
   }
 
   public pauseMusic() {
     this.isPlaying = false;
+    this.playbackGen += 1;
     if (this.audioCtx && this.masterGain) {
-      this.masterGain.gain.setTargetAtTime(0.0, this.audioCtx.currentTime, 0.25);
+      const now = this.audioCtx.currentTime;
+      this.masterGain.gain.cancelScheduledValues(now);
+      this.masterGain.gain.setValueAtTime(0.0, now);
+      if (this.audioCtx.state === 'running') {
+        this.audioCtx.suspend().catch(() => {});
+      }
     }
-    this.stopNarration();
+    this.pauseNarration();
   }
 
   public setMusicEnabled(enabled: boolean) {
     this.musicEnabled = enabled;
     if (this.audioCtx && this.masterGain) {
-      const targetGain = enabled && this.isPlaying ? 0.14 : 0.0;
-      this.masterGain.gain.setTargetAtTime(targetGain, this.audioCtx.currentTime, 0.25);
+      const now = this.audioCtx.currentTime;
+      const targetGain = enabled && this.isPlaying ? 0.15 : 0.0;
+      this.masterGain.gain.cancelScheduledValues(now);
+      this.masterGain.gain.setValueAtTime(targetGain, now);
     }
   }
 
@@ -150,27 +169,27 @@ export class DocumentaryAudioController {
     }
   }
 
-  public setMoodCleanliness(cleanliness: number) {
+  public setMood(cleanliness: number, isRainy = false) {
     this.currentCleanliness = cleanliness;
-    if (!this.audioCtx || !this.padOsc3 || !this.padFilter) return;
+    if (!this.audioCtx || !this.padOsc3 || !this.padFilter || !this.celloOsc) return;
     const now = this.audioCtx.currentTime;
-    // Shift from somber D-minor sus color to bright warm F-major / D-major open interval in clean scenes
     const thirdFreq = cleanliness > 0.5 ? 293.66 : 261.63;
-    const cutoff = 380 + cleanliness * 460;
-    this.padOsc3.frequency.setTargetAtTime(thirdFreq, now, 1.0);
-    this.padFilter.frequency.setTargetAtTime(cutoff, now, 1.0);
+    const celloFreq = cleanliness > 0.5 ? 98.0 : 73.42; // G2 uplifting vs D2 somber
+    const cutoff = 400 + cleanliness * 520;
+    this.padOsc3.frequency.setTargetAtTime(thirdFreq, now, 1.1);
+    this.celloOsc.frequency.setTargetAtTime(celloFreq, now, 1.1);
+    this.padFilter.frequency.setTargetAtTime(cutoff, now, 1.1);
 
     if (this.windFilter && this.windGain) {
-      // Cold howling winter wind softens into crisp light morning breeze
-      this.windFilter.frequency.setTargetAtTime(cleanliness > 0.5 ? 540 : 320, now, 1.0);
-      this.windGain.gain.setTargetAtTime(cleanliness > 0.5 ? 0.08 : 0.18, now, 1.0);
+      this.windFilter.frequency.setTargetAtTime(isRainy ? 1150 : cleanliness > 0.5 ? 520 : 320, now, 0.8);
+      this.windGain.gain.setTargetAtTime(isRainy ? 0.22 : cleanliness > 0.5 ? 0.08 : 0.15, now, 0.8);
     }
   }
 
   private triggerAmbientNote() {
     if (!this.audioCtx || !this.masterGain) return;
-    const notesDark = [293.66, 349.23, 440.0, 523.25]; // D4, F4, A4, C5
-    const notesClean = [293.66, 369.99, 440.0, 587.33]; // D4, F#4, A4, D5
+    const notesDark = [293.66, 349.23, 440.0, 523.25];
+    const notesClean = [293.66, 369.99, 440.0, 587.33];
     const scale = this.currentCleanliness > 0.5 ? notesClean : notesDark;
     const freq = scale[Math.floor(Math.random() * scale.length)];
 
@@ -181,12 +200,12 @@ export class DocumentaryAudioController {
 
     const now = this.audioCtx.currentTime;
     noteGain.gain.setValueAtTime(0.0001, now);
-    noteGain.gain.exponentialRampToValueAtTime(0.085, now + 0.55);
-    noteGain.gain.exponentialRampToValueAtTime(0.0001, now + 3.1);
+    noteGain.gain.exponentialRampToValueAtTime(0.09, now + 0.6);
+    noteGain.gain.exponentialRampToValueAtTime(0.0001, now + 3.2);
 
     osc.connect(noteGain).connect(this.masterGain);
     osc.start(now);
-    osc.stop(now + 3.2);
+    osc.stop(now + 3.3);
   }
 
   public async prefetchNarration(sceneId: string, text: string): Promise<string | null> {
@@ -222,27 +241,52 @@ export class DocumentaryAudioController {
   }
 
   public async playSceneNarration(sceneId: string, text: string): Promise<'gemini' | 'speech' | 'muted'> {
-    this.activeSceneId = sceneId;
-    this.stopNarration();
+    const reqKey = `${sceneId}:${text}`;
+    this.playbackGen += 1;
+    const myGen = this.playbackGen;
 
-    if (!this.narrationEnabled) {
+    if (!this.narrationEnabled || !this.isPlaying) {
+      this.stopNarration();
       return 'muted';
     }
 
+    // Resume paused narration instantaneously if returning to the same scene mid-way
+    if (
+      this.currentVoiceAudio &&
+      this.currentVoiceKey === reqKey &&
+      this.currentVoiceAudio.paused &&
+      !this.currentVoiceAudio.ended
+    ) {
+      try {
+        await this.currentVoiceAudio.play();
+        return 'gemini';
+      } catch {
+        // Fall through to reload if needed
+      }
+    }
+
+    this.stopNarration();
+    this.playbackGen = myGen;
+
     const audioUrl = await this.prefetchNarration(sceneId, text);
-    if (this.activeSceneId !== sceneId || !this.isPlaying || !this.narrationEnabled) {
+    if (this.playbackGen !== myGen || !this.isPlaying || !this.narrationEnabled) {
       return 'muted';
     }
 
     if (audioUrl) {
       try {
         const audio = new Audio(audioUrl);
-        audio.volume = 0.95;
+        audio.volume = 0.96;
         this.currentVoiceAudio = audio;
+        this.currentVoiceKey = reqKey;
         await audio.play();
+        if (this.playbackGen !== myGen || !this.isPlaying) {
+          audio.pause();
+          return 'muted';
+        }
         return 'gemini';
       } catch {
-        // Autoplay or audio playback interrupted; fall back cleanly
+        // Fallback
       }
     }
 
@@ -252,7 +296,7 @@ export class DocumentaryAudioController {
         const utter = new SpeechSynthesisUtterance(text);
         const voices = window.speechSynthesis.getVoices();
         const mnVoice = voices.find((v) => v.lang.toLowerCase().startsWith('mn'));
-        if (mnVoice) {
+        if (mnVoice && this.playbackGen === myGen && this.isPlaying) {
           utter.voice = mnVoice;
           utter.lang = mnVoice.lang;
           utter.rate = 0.95;
@@ -260,14 +304,30 @@ export class DocumentaryAudioController {
           return 'speech';
         }
       } catch {
-        // Ignore browser speech errors
+        // Ignore
       }
     }
 
     return 'muted';
   }
 
+  public pauseNarration() {
+    this.playbackGen += 1;
+    if (this.currentVoiceAudio) {
+      this.currentVoiceAudio.pause();
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
   public stopNarration() {
+    this.playbackGen += 1;
+    this.currentVoiceKey = '';
     if (this.currentVoiceAudio) {
       this.currentVoiceAudio.pause();
       this.currentVoiceAudio.src = '';
@@ -292,7 +352,7 @@ export class DocumentaryAudioController {
       this.windSource?.stop();
       this.windLfo?.stop();
     } catch {
-      // Ignore already stopped
+      // Ignore
     }
     if (this.audioCtx) {
       this.audioCtx.close().catch(() => {});

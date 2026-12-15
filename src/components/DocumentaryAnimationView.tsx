@@ -4,6 +4,8 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Globe,
+  MapPin,
   Maximize2,
   Minimize2,
   Music,
@@ -17,20 +19,22 @@ import {
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { DOCUMENTARY_SCENES, TOTAL_DOCUMENTARY_DURATION } from '../data/storyboard';
+import { DOCUMENTARY_FILMS, DocumentaryFilmId } from '../data/storyboard';
 import { createAtmosphereSystem } from '../three/atmosphereParticles';
 import { buildCityWorld } from '../three/cityBuilder';
 import { DocumentaryAudioController } from '../three/DocumentaryAudio';
+import { createEarthModel } from '../three/earthModel';
 import { createRespiratoryModel } from '../three/respiratoryModel';
 
 // Pre-allocated math helpers outside render loop (Zero-GC policy)
 const _camTargetPos = new THREE.Vector3();
 const _camTargetLook = new THREE.Vector3();
-const _currentLook = new THREE.Vector3(0, 2, 0);
+const _currentLook = new THREE.Vector3(0, 96, 0);
+const _bgSpace = new THREE.Color(0x030814);
 const _bgSmog = new THREE.Color(0x283344);
 const _bgDark = new THREE.Color(0x06101f);
 const _bgClean = new THREE.Color(0x0c345c);
-const _bgCurrent = new THREE.Color(0x283344);
+const _bgCurrent = new THREE.Color(0x030814);
 const _treePos = new THREE.Vector3();
 const _treeQuat = new THREE.Quaternion();
 const _treeScale = new THREE.Vector3();
@@ -48,9 +52,10 @@ export const DocumentaryAnimationView: React.FC = () => {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const audioRef = useRef<DocumentaryAudioController | null>(null);
 
+  const [filmId, setFilmId] = useState<DocumentaryFilmId>('global');
   const [isPlaying, setIsPlaying] = useState(false);
   const [sceneIdx, setSceneIdx] = useState(0);
-  const [sceneProgress, setSceneProgress] = useState(0); // 0..1 within current scene
+  const [sceneProgress, setSceneProgress] = useState(0);
   const [musicOn, setMusicOn] = useState(true);
   const [narrationOn, setNarrationOn] = useState(true);
   const [subtitlesOn, setSubtitlesOn] = useState(true);
@@ -59,7 +64,12 @@ export const DocumentaryAnimationView: React.FC = () => {
   const [webglError, setWebglError] = useState(false);
   const [transitionVeil, setTransitionVeil] = useState(false);
 
+  const activeFilm = DOCUMENTARY_FILMS[filmId];
+  const scenes = activeFilm.scenes;
+  const currentScene = scenes[Math.min(sceneIdx, scenes.length - 1)];
+
   const playStateRef = useRef({
+    filmId: 'global' as DocumentaryFilmId,
     isPlaying: false,
     sceneIdx: 0,
     sceneTime: 0,
@@ -70,15 +80,17 @@ export const DocumentaryAnimationView: React.FC = () => {
     playStateRef.current.isPlaying = isPlaying;
   }, [isPlaying]);
 
-  const currentScene = DOCUMENTARY_SCENES[sceneIdx];
+  useEffect(() => {
+    playStateRef.current.filmId = filmId;
+  }, [filmId]);
 
   const elapsedGlobalSec = useMemo(() => {
     let acc = 0;
-    for (let i = 0; i < sceneIdx; i++) {
-      acc += DOCUMENTARY_SCENES[i].durationSec;
+    for (let i = 0; i < sceneIdx && i < scenes.length; i++) {
+      acc += scenes[i].durationSec;
     }
     return acc + sceneProgress * currentScene.durationSec;
-  }, [sceneIdx, sceneProgress, currentScene.durationSec]);
+  }, [scenes, sceneIdx, sceneProgress, currentScene.durationSec]);
 
   const activeSubtitle = useMemo(() => {
     if (!currentScene.cues.length) return '';
@@ -98,23 +110,31 @@ export const DocumentaryAnimationView: React.FC = () => {
     }
     const ctrl = audioRef.current;
     ctrl.prefetchNarration(currentScene.id, currentScene.narration);
-    const next = DOCUMENTARY_SCENES[sceneIdx + 1];
+    const next = scenes[sceneIdx + 1];
     if (next) {
       ctrl.prefetchNarration(next.id, next.narration);
     }
-  }, [sceneIdx, currentScene]);
+  }, [scenes, sceneIdx, currentScene]);
 
-  // Trigger music, wind SFX & narration when playing/changing scenes
+  // Trigger orchestral score, environmental SFX & narration cleanly in one effect
   useEffect(() => {
     const ctrl = audioRef.current;
     if (!ctrl) return;
-    const cleanliness = sceneIdx >= 4 ? 1 : 0;
-    ctrl.setMoodCleanliness(cleanliness);
+    ctrl.setNarrationEnabled(narrationOn);
+
+    const isCleanMode =
+      currentScene.mode === 'solutions' ||
+      currentScene.mode === 'city-clean' ||
+      currentScene.mode === 'earth-clean';
+    const isRainy = currentScene.mode === 'consequences';
+    ctrl.setMood(isCleanMode ? 1 : 0, isRainy);
 
     if (isPlaying) {
       ctrl.startMusic();
       if (narrationOn) {
         ctrl.playSceneNarration(currentScene.id, currentScene.narration);
+      } else {
+        ctrl.stopNarration();
       }
     } else {
       ctrl.pauseMusic();
@@ -124,15 +144,6 @@ export const DocumentaryAnimationView: React.FC = () => {
   useEffect(() => {
     audioRef.current?.setMusicEnabled(musicOn);
   }, [musicOn]);
-
-  useEffect(() => {
-    audioRef.current?.setNarrationEnabled(narrationOn);
-    if (!narrationOn) {
-      audioRef.current?.stopNarration();
-    } else if (isPlaying) {
-      audioRef.current?.playSceneNarration(currentScene.id, currentScene.narration);
-    }
-  }, [narrationOn, isPlaying, currentScene]);
 
   useEffect(() => {
     return () => {
@@ -195,21 +206,22 @@ export const DocumentaryAnimationView: React.FC = () => {
     renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
 
     const scene = new THREE.Scene();
-    scene.background = _bgSmog.clone();
-    scene.fog = new THREE.FogExp2(0x283344, 0.014);
+    scene.background = _bgSpace.clone();
+    scene.fog = new THREE.FogExp2(0x030814, 0.002);
 
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
     pmremGenerator.dispose();
 
+    const initialScene = DOCUMENTARY_FILMS.global.scenes[0];
     const camera = new THREE.PerspectiveCamera(
       45,
       (mount.clientWidth || 1280) / (mount.clientHeight || 720),
       0.2,
-      260
+      280
     );
-    camera.position.set(...DOCUMENTARY_SCENES[0].cameraStart);
-    _currentLook.set(...DOCUMENTARY_SCENES[0].lookAtStart);
+    camera.position.set(...initialScene.cameraStart);
+    _currentLook.set(...initialScene.lookAtStart);
     camera.lookAt(_currentLook);
 
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -225,7 +237,7 @@ export const DocumentaryAnimationView: React.FC = () => {
     };
     controls.addEventListener('start', onControlStart);
 
-    // Realistic Winter & Sunlight Documentary Lighting Rig
+    // Balanced Documentary Lighting Rig
     const hemiLight = new THREE.HemisphereLight(0xcbd5e1, 0x1e293b, 0.9);
     scene.add(hemiLight);
 
@@ -251,23 +263,29 @@ export const DocumentaryAnimationView: React.FC = () => {
     rimLight.position.set(-24, 18, -26);
     scene.add(rimLight);
 
-    // Local studio fill lights for Scene 4 (Transparent Human Body) & Scene 3 (Micro Particles)
     const lungLight = new THREE.PointLight(0xe0f2fe, 2.8, 32, 1.3);
     lungLight.position.set(57, 7, 9);
     scene.add(lungLight);
 
-    const microLight = new THREE.PointLight(0xfef3c7, 2.3, 32, 1.4);
+    const microLight = new THREE.PointLight(0xfef3c7, 2.4, 34, 1.4);
     microLight.position.set(3, 33, 9);
     scene.add(microLight);
 
+    // Mount Worlds
     const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
     const cityWorld = buildCityWorld(maxAnisotropy);
     scene.add(cityWorld.root);
 
+    const earthModel = createEarthModel();
+    scene.add(earthModel.group);
+
     const atmosphere = createAtmosphereSystem(cityWorld);
     scene.add(atmosphere.smokePoints);
     scene.add(atmosphere.dustPoints);
+    scene.add(atmosphere.wildfirePoints);
+    scene.add(atmosphere.acidRainPoints);
     scene.add(atmosphere.volumetricCanopy);
+    scene.add(atmosphere.greenhouseDome);
     scene.add(atmosphere.microCutaway);
 
     const respiratory = createRespiratoryModel(isSoftwareGl);
@@ -320,12 +338,14 @@ export const DocumentaryAnimationView: React.FC = () => {
       const elapsed = clock.getElapsedTime();
 
       const st = playStateRef.current;
-      const activeScene = DOCUMENTARY_SCENES[st.sceneIdx];
+      const activeList = DOCUMENTARY_FILMS[st.filmId].scenes;
+      if (st.sceneIdx >= activeList.length) st.sceneIdx = 0;
+      const activeScene = activeList[st.sceneIdx];
 
       if (st.isPlaying) {
         st.sceneTime += dt;
         if (st.sceneTime >= activeScene.durationSec) {
-          if (st.sceneIdx < DOCUMENTARY_SCENES.length - 1) {
+          if (st.sceneIdx < activeList.length - 1) {
             const nextIdx = st.sceneIdx + 1;
             st.sceneIdx = nextIdx;
             st.sceneTime = 0;
@@ -337,13 +357,14 @@ export const DocumentaryAnimationView: React.FC = () => {
           } else {
             st.isPlaying = false;
             st.sceneTime = activeScene.durationSec;
+            audioRef.current?.pauseMusic();
             setIsPlaying(false);
             setSceneProgress(1);
           }
         }
       }
 
-      const curScene = DOCUMENTARY_SCENES[st.sceneIdx];
+      const curScene = activeList[st.sceneIdx];
       const tNorm = Math.min(1, st.sceneTime / curScene.durationSec);
 
       if (elapsed - lastUiSync > 0.12) {
@@ -351,35 +372,55 @@ export const DocumentaryAnimationView: React.FC = () => {
         setSceneProgress(tNorm);
       }
 
-      let targetSmog = 0.85;
+      const mode = curScene.mode;
+      const isEarthMode = mode === 'earth-polluted' || mode === 'earth-clean';
+      const isMicroMode = mode === 'micro-global' || mode === 'micro-pm';
+      const isBodyMode = mode === 'body';
+
+      let targetSmog = 0.0;
       let targetDust = 0.0;
       let targetClean = 0.0;
-      let targetFogDensity = 0.017;
-      let targetBg = _bgSmog;
+      let targetWildfire = 0.0;
+      let targetRain = 0.0;
+      let targetGreenhouse = 0.0;
+      let targetFogDensity = 0.002;
+      let targetBg = _bgSpace;
 
-      if (curScene.id === 'scene-1') {
+      if (mode === 'earth-polluted' || mode === 'earth-clean') {
+        targetSmog = 0.0;
+        targetFogDensity = 0.0015;
+        targetBg = _bgSpace;
+      } else if (mode === 'city-intro') {
         targetSmog = 0.55 + tNorm * 0.42;
         targetFogDensity = 0.012 + tNorm * 0.01;
         targetBg = _bgSmog;
-      } else if (curScene.id === 'scene-2') {
-        targetSmog = 0.94;
+      } else if (mode === 'city-sources') {
+        targetSmog = 0.92;
         targetDust = 0.88;
-        targetFogDensity = 0.018;
+        targetWildfire = st.filmId === 'global' ? 0.9 : 0.0;
+        targetFogDensity = 0.017;
         targetBg = _bgSmog;
-      } else if (curScene.id === 'scene-3') {
-        targetSmog = 0.35;
+      } else if (mode === 'micro-global' || mode === 'micro-pm') {
+        targetSmog = 0.15;
         targetFogDensity = 0.004;
         targetBg = _bgDark;
-      } else if (curScene.id === 'scene-4') {
+      } else if (mode === 'body') {
         targetSmog = 0.0;
         targetFogDensity = 0.004;
         targetBg = _bgDark;
-      } else if (curScene.id === 'scene-5') {
-        targetSmog = Math.max(0.05, 0.88 - tNorm * 0.83);
+      } else if (mode === 'consequences') {
+        targetSmog = 0.85;
+        targetWildfire = 0.85;
+        targetRain = 0.95;
+        targetGreenhouse = 0.85;
+        targetFogDensity = 0.018;
+        targetBg = _bgSmog;
+      } else if (mode === 'solutions') {
+        targetSmog = Math.max(0.04, 0.85 - tNorm * 0.81);
         targetClean = Math.min(1, tNorm * 1.25);
-        targetFogDensity = 0.017 - tNorm * 0.011;
+        targetFogDensity = 0.016 - tNorm * 0.011;
         targetBg = _bgClean;
-      } else if (curScene.id === 'scene-6') {
+      } else if (mode === 'city-clean') {
         targetSmog = 0.03;
         targetClean = 1.0;
         targetFogDensity = 0.0055;
@@ -389,24 +430,25 @@ export const DocumentaryAnimationView: React.FC = () => {
       smogFactor = THREE.MathUtils.damp(smogFactor, targetSmog, 2.2, dt);
       cleanReveal = THREE.MathUtils.damp(cleanReveal, targetClean, 2.0, dt);
 
-      _bgCurrent.lerp(targetBg, 1 - Math.exp(-2.2 * dt));
+      _bgCurrent.lerp(targetBg, 1 - Math.exp(-2.5 * dt));
       (scene.background as THREE.Color).copy(_bgCurrent);
       if (scene.fog instanceof THREE.FogExp2) {
         scene.fog.color.copy(_bgCurrent);
-        scene.fog.density = THREE.MathUtils.damp(scene.fog.density, targetFogDensity, 2.0, dt);
+        scene.fog.density = THREE.MathUtils.damp(scene.fog.density, targetFogDensity, 2.4, dt);
       }
 
       sunLight.intensity = THREE.MathUtils.damp(
         sunLight.intensity,
-        curScene.index >= 4 ? 2.35 : 1.5,
+        targetClean > 0.3 ? 2.35 : 1.55,
         2.0,
         dt
       );
 
+      cityWorld.root.visible = !isEarthMode && !isMicroMode && !isBodyMode;
       cityWorld.cleanGroup.visible = cleanReveal > 0.04;
       if (cityWorld.cleanGroup.visible) {
         for (const rotor of cityWorld.windRotors) {
-          rotor.rotation.z -= dt * 1.85;
+          rotor.rotation.z -= dt * 1.9;
         }
         const growth = THREE.MathUtils.clamp(cleanReveal, 0.01, 1);
         for (let i = 0; i < cityWorld.treeBaseMatrices.length; i++) {
@@ -425,8 +467,19 @@ export const DocumentaryAnimationView: React.FC = () => {
         v.bodyMat.color.copy(v.baseColor).lerp(v.evColor, cleanReveal);
       }
 
-      atmosphere.update(dt, elapsed, smogFactor, targetDust, curScene.id === 'scene-3');
-      respiratory.update(dt, elapsed, curScene.id === 'scene-4');
+      earthModel.update(dt, elapsed, isEarthMode, mode === 'earth-clean');
+      atmosphere.update(
+        dt,
+        elapsed,
+        smogFactor,
+        targetDust,
+        isMicroMode,
+        mode === 'micro-global',
+        targetWildfire,
+        targetRain,
+        targetGreenhouse
+      );
+      respiratory.update(dt, elapsed, isBodyMode);
 
       if (!st.userOrbiting) {
         _camTargetPos.set(
@@ -473,19 +526,26 @@ export const DocumentaryAnimationView: React.FC = () => {
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
       cityWorld.dispose();
+      earthModel.dispose();
       atmosphere.dispose();
       respiratory.dispose();
       renderer.dispose();
     };
   }, []);
 
-  const jumpToScene = (idx: number, autoPlay = true) => {
-    const safeIdx = Math.max(0, Math.min(DOCUMENTARY_SCENES.length - 1, idx));
-    const target = DOCUMENTARY_SCENES[safeIdx];
+  const jumpToScene = (idx: number, autoPlay = true, overrideFilmId?: DocumentaryFilmId) => {
+    const targetFilm = DOCUMENTARY_FILMS[overrideFilmId || filmId];
+    const safeIdx = Math.max(0, Math.min(targetFilm.scenes.length - 1, idx));
 
     setTransitionVeil(true);
     window.setTimeout(() => setTransitionVeil(false), 320);
 
+    audioRef.current?.stopNarration();
+    if (!autoPlay) {
+      audioRef.current?.pauseMusic();
+    }
+
+    playStateRef.current.filmId = targetFilm.id;
     playStateRef.current.sceneIdx = safeIdx;
     playStateRef.current.sceneTime = 0;
     playStateRef.current.userOrbiting = false;
@@ -494,22 +554,26 @@ export const DocumentaryAnimationView: React.FC = () => {
     setSceneIdx(safeIdx);
     setSceneProgress(0);
     setIsPlaying(autoPlay);
+  };
 
-    if (autoPlay && audioRef.current) {
-      audioRef.current.startMusic();
-      if (narrationOn) {
-        audioRef.current.playSceneNarration(target.id, target.narration);
-      }
-    }
+  const handleSwitchFilm = (nextFilmId: DocumentaryFilmId) => {
+    if (nextFilmId === filmId) return;
+    setFilmId(nextFilmId);
+    jumpToScene(0, false, nextFilmId);
   };
 
   const handlePlayPause = () => {
     const next = !isPlaying;
-    if (next && sceneIdx === DOCUMENTARY_SCENES.length - 1 && sceneProgress >= 0.98) {
+    if (next && sceneIdx === scenes.length - 1 && sceneProgress >= 0.98) {
       jumpToScene(0, true);
       return;
     }
-    playStateRef.current.userOrbiting = false;
+    if (!next) {
+      playStateRef.current.isPlaying = false;
+      audioRef.current?.pauseMusic();
+    } else {
+      playStateRef.current.userOrbiting = false;
+    }
     setIsPlaying(next);
   };
 
@@ -531,25 +595,66 @@ export const DocumentaryAnimationView: React.FC = () => {
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
-  // Scene 1 gradual title reveal while aerial drone pans (visible cleanly between 20% and 88%)
-  const showScene1TitleReveal =
-    isPlaying && currentScene.id === 'scene-1' && sceneProgress >= 0.16 && sceneProgress <= 0.92;
+  const showIntroReveal =
+    isPlaying &&
+    (currentScene.mode === 'earth-polluted' || currentScene.mode === 'city-intro') &&
+    sceneProgress >= 0.16 &&
+    sceneProgress <= 0.92;
 
-  // Scene 6 dramatic final message reveal over clean sunlit Ulaanbaatar
-  const showScene6FinalBanner = currentScene.id === 'scene-6' && (sceneProgress >= 0.18 || !isPlaying);
+  const showFinalBanner =
+    (currentScene.mode === 'earth-clean' || currentScene.mode === 'city-clean') &&
+    (sceneProgress >= 0.12 || !isPlaying);
 
   return (
     <section
       ref={containerRef}
-      aria-label="Улаанбаатар хотын агаарын бохирдол 3D баримтат кино"
-      className="relative w-full min-h-[calc(100vh-4rem)] bg-[#040914] flex items-center justify-center p-2 sm:p-4 overflow-hidden select-none"
+      aria-label="Агаарын бохирдлын 3D баримтат кино"
+      className="relative w-full min-h-[calc(100vh-4rem)] bg-[#040914] flex flex-col items-center justify-center p-2 sm:p-4 gap-3 overflow-hidden select-none"
     >
+      {/* Top Film Switcher Strip (100% Mongolian) */}
+      <div className="w-full max-w-[1440px] flex flex-wrap items-center justify-between gap-3 px-1">
+        <div className="min-w-0">
+          <p className="text-[11px] font-semibold tracking-wider text-sky-400">
+            Шинжлэх ухааны 3D баримтат бүтээл
+          </p>
+          <p className="font-editorial text-sm sm:text-base font-bold text-white truncate">
+            {activeFilm.mainTopic}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => handleSwitchFilm('global')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              filmId === 'global'
+                ? 'bg-sky-500 text-slate-950 border-sky-400 font-bold'
+                : 'bg-[#081326] text-slate-300 border-slate-700 hover:text-white'
+            }`}
+          >
+            <Globe className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Дэлхийн баримтат кино (120с)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleSwitchFilm('ulaanbaatar')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              filmId === 'ulaanbaatar'
+                ? 'bg-orange-500 text-slate-950 border-orange-400 font-bold'
+                : 'bg-[#081326] text-slate-300 border-slate-700 hover:text-white'
+            }`}
+          >
+            <MapPin className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Улаанбаатар хот (90с)</span>
+          </button>
+        </div>
+      </div>
+
       {/* 16:9 Cinema Stage */}
-      <div className="relative w-full max-w-[1440px] aspect-video max-h-[calc(100vh-5.5rem)] rounded-xl overflow-hidden border border-slate-800 bg-[#06101F] shadow-2xl">
-        {/* Isolated WebGL Canvas Mount */}
+      <div className="relative w-full max-w-[1440px] aspect-video max-h-[calc(100vh-9rem)] rounded-xl overflow-hidden border border-slate-800 bg-[#030814] shadow-2xl">
         <div ref={canvasMountRef} className="absolute inset-0 w-full h-full" />
 
-        {/* Smooth Cinematic Scene Transition Veil */}
+        {/* Smooth Transition Veil */}
         <div
           aria-hidden="true"
           className={`pointer-events-none absolute inset-0 bg-[#040B16] transition-opacity duration-300 z-10 ${
@@ -557,7 +662,6 @@ export const DocumentaryAnimationView: React.FC = () => {
           }`}
         />
 
-        {/* Graceful WebGL Fallback */}
         {webglError && (
           <div className="absolute inset-0 z-20 flex flex-col items-center justify-center p-8 text-center bg-[#06101F] text-white">
             <p className="font-editorial text-2xl font-bold mb-2">
@@ -569,25 +673,27 @@ export const DocumentaryAnimationView: React.FC = () => {
           </div>
         )}
 
-        {/* Top-Left Scene Badge & Top-Right Fullscreen Action */}
+        {/* Top-Left Scene Badge & Top-Right Fullscreen Button */}
         <div className="pointer-events-none absolute top-3 left-3 right-3 sm:top-4 sm:left-4 sm:right-4 z-20 flex items-start justify-between gap-4">
-          <div className="max-w-lg rounded-lg bg-[#06101F]/82 border border-slate-700/70 px-3.5 py-2.5 text-white">
+          <div className="max-w-lg rounded-lg bg-[#06101F]/84 border border-slate-700/70 px-3.5 py-2.5 text-white">
             <div className="flex items-center gap-2 text-[11px] font-mono-data text-orange-400">
-              <span>ҮЗЭГДЭЛ {currentScene.roman} / VI</span>
+              <span>
+                ҮЗЭГДЭЛ {currentScene.roman} / {scenes.length === 7 ? 'VII' : 'VI'}
+              </span>
               <span aria-hidden="true">·</span>
               <span className="text-slate-300">{currentScene.timeRangeLabel}</span>
             </div>
             <h1 className="font-editorial text-lg sm:text-xl font-bold tracking-tight text-white mt-0.5">
               {currentScene.title}
             </h1>
-            <p className="text-xs text-slate-300 mt-0.5">{currentScene.subtitle}</p>
+            <p className="text-xs text-slate-300 mt-0.5 line-clamp-1">{currentScene.subtitle}</p>
           </div>
 
           <button
             type="button"
             onClick={toggleFullscreen}
             aria-label={isFullscreen ? 'Жижигрүүлэх' : 'Дэлгэц дүүргэх'}
-            className="pointer-events-auto inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#06101F]/82 hover:bg-[#0B1D36] border border-slate-700/70 text-xs font-medium text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="pointer-events-auto inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#06101F]/84 hover:bg-[#0B1D36] border border-slate-700/70 text-xs font-medium text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             {isFullscreen ? (
               <>
@@ -603,13 +709,13 @@ export const DocumentaryAnimationView: React.FC = () => {
           </button>
         </div>
 
-        {/* Scene-Specific Educational Callouts */}
-        {!dockCollapsed && currentScene.callouts.length > 0 && currentScene.id !== 'scene-6' && (
+        {/* Left Educational Callouts */}
+        {!dockCollapsed && currentScene.callouts.length > 0 && (
           <div className="pointer-events-none absolute top-24 left-4 z-20 max-w-xs space-y-1.5 hidden md:block">
             {currentScene.callouts.map((c) => (
               <div
                 key={c.id}
-                className="rounded-md bg-[#06101F]/80 border border-slate-700/60 px-3 py-1.5 text-white"
+                className="rounded-md bg-[#06101F]/82 border border-slate-700/60 px-3 py-1.5 text-white"
               >
                 <p className="text-xs font-semibold text-white">{c.label}</p>
                 {c.sublabel && <p className="text-[11px] text-slate-300 mt-0.5">{c.sublabel}</p>}
@@ -618,9 +724,9 @@ export const DocumentaryAnimationView: React.FC = () => {
           </div>
         )}
 
-        {/* Scene 3 Scientific Explanation Card */}
+        {/* Right Highlight Explanation Card */}
         {currentScene.highlightExplanation && (
-          <div className="pointer-events-none absolute top-24 right-4 z-20 max-w-sm rounded-lg bg-[#06101F]/88 border border-orange-500/60 px-4 py-3 text-white">
+          <div className="pointer-events-none absolute top-24 right-4 z-20 max-w-sm rounded-lg bg-[#06101F]/88 border border-orange-500/60 px-4 py-3 text-white hidden sm:block">
             <p className="text-[11px] font-semibold text-orange-400 mb-1">
               Шинжлэх ухааны тайлбар
             </p>
@@ -630,33 +736,48 @@ export const DocumentaryAnimationView: React.FC = () => {
           </div>
         )}
 
-        {/* Scene 1 Gradual Title Reveal during Winter Drone Flight */}
-        {showScene1TitleReveal && (
-          <div className="pointer-events-none absolute inset-x-0 top-1/3 -translate-y-1/2 z-20 flex flex-col items-center text-center px-4 transition-opacity duration-700">
-            <div className="rounded-xl bg-[#06101F]/72 border border-slate-600/50 px-7 py-5 text-white max-w-xl">
+        {/* Scene 1 Gradual Title Reveal */}
+        {showIntroReveal && (
+          <div className="pointer-events-none absolute inset-x-0 top-1/3 -translate-y-1/2 z-20 flex flex-col items-center text-center px-4">
+            <div className="rounded-xl bg-[#06101F]/76 border border-slate-600/50 px-7 py-5 text-white max-w-2xl">
               <h2 className="font-editorial text-3xl sm:text-5xl font-bold tracking-tight text-white">
-                АГААРЫН БОХИРДОЛ
+                {currentScene.title}
               </h2>
               <p className="font-editorial text-base sm:text-xl italic text-sky-200 mt-2">
-                Бидний амьсгалж буй агаар ямар байна вэ?
+                {currentScene.subtitle}
               </p>
             </div>
           </div>
         )}
 
-        {/* Scene 6 Final Documentary Message */}
-        {showScene6FinalBanner && (
+        {/* Final Message Banner */}
+        {showFinalBanner && (
           <div className="pointer-events-none absolute inset-x-0 top-1/3 -translate-y-1/2 z-20 flex flex-col items-center text-center px-4">
-            <div className="rounded-xl bg-[#06101F]/78 border border-emerald-400/55 px-8 py-5 text-white max-w-2xl shadow-2xl">
-              <p className="text-xs font-semibold text-emerald-300 tracking-wider">
-                Улаанбаатар хот · Цэлмэг ирээдүй
-              </p>
-              <h2 className="font-editorial text-2xl sm:text-4xl font-bold tracking-tight text-white mt-1.5">
-                ЦЭВЭР АГААР — ЭРҮҮЛ ИРЭЭДҮЙ
-              </h2>
-              <p className="text-xs sm:text-sm text-slate-200 mt-2">
-                Цэвэр агаарыг бүтээх нь бидний хамтын үүрэг юм.
-              </p>
+            <div className="rounded-xl bg-[#06101F]/80 border border-sky-400/55 px-8 py-6 text-white max-w-2xl shadow-2xl">
+              {filmId === 'global' ? (
+                <>
+                  <h2 className="font-editorial text-2xl sm:text-4xl font-bold tracking-tight text-white">
+                    ЦЭВЭР АГААР БОЛ ХҮН БҮРИЙН ЭРХ.
+                  </h2>
+                  <p className="font-editorial text-lg sm:text-2xl font-semibold text-emerald-300 mt-3 leading-snug">
+                    ДЭЛХИЙГЭЭ ХАМГААЛЪЯ.
+                    <br />
+                    ИРЭЭДҮЙГЭЭ ХАМГААЛЪЯ.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="text-xs font-semibold text-emerald-300 tracking-wider">
+                    Улаанбаатар хот · Цэлмэг ирээдүй
+                  </p>
+                  <h2 className="font-editorial text-2xl sm:text-4xl font-bold tracking-tight text-white mt-1.5">
+                    ЦЭВЭР АГААР — ЭРҮҮЛ ИРЭЭДҮЙ
+                  </h2>
+                  <p className="text-xs sm:text-sm text-slate-200 mt-2">
+                    Цэвэр агаарыг бүтээх нь бидний хамтын үүрэг юм.
+                  </p>
+                </>
+              )}
             </div>
           </div>
         )}
@@ -665,17 +786,21 @@ export const DocumentaryAnimationView: React.FC = () => {
         {!isPlaying && sceneIdx === 0 && sceneProgress === 0 && (
           <div className="absolute inset-0 z-20 flex items-center justify-center pointer-events-none px-4">
             <div className="pointer-events-auto max-w-lg text-center rounded-xl bg-[#06101F]/90 border border-slate-700/80 p-6 sm:p-7 text-white shadow-2xl">
-              <p className="text-xs font-semibold text-orange-400">
-                Монгол Улс · Улаанбаатар хот · 90 секунд
+              <p className="text-xs font-semibold text-sky-400">
+                {filmId === 'global'
+                  ? 'Олон улсын баримтат кино · 120 секунд'
+                  : 'Монгол Улс · Улаанбаатар хот · 90 секунд'}
               </p>
-              <h2 className="font-editorial text-3xl sm:text-4xl font-bold mt-2">
-                АГААРЫН БОХИРДОЛ
+              <h2 className="font-editorial text-2xl sm:text-4xl font-bold mt-2">
+                {currentScene.title}
               </h2>
               <p className="font-editorial italic text-base text-sky-200 mt-1.5">
-                Бидний амьсгалж буй агаар ямар байна вэ?
+                {activeFilm.subtitle}
               </p>
               <p className="text-xs sm:text-sm text-slate-300 mt-3 leading-relaxed">
-                Өвлийн утаанаас эхлэн эх үүсвэр, PM2.5 ба PM10 тоосонцрын бүтэц, хүний уушгинд нэвтрэх явц болон цэвэр ирээдүйг харуулах 3D баримтат кино.
+                {filmId === 'global'
+                  ? 'Сансрын тойрог замаас эхлэн дэлхийн бохирдлын эх үүсвэр, зургаан гол бохирдуулагчийн бичил бүтэц, хүний эрүүл мэнд, байгаль орчны үр дагавар болон дэлхийн шийдлийг харуулах 3D баримтат кино.'
+                  : 'Өвлийн утаанаас эхлэн эх үүсвэр, PM2.5 ба PM10 тоосонцрын бүтэц, хүний уушгинд нэвтрэх явц болон цэвэр ирээдүйг харуулах 3D баримтат кино.'}
               </p>
               <button
                 type="button"
@@ -692,7 +817,7 @@ export const DocumentaryAnimationView: React.FC = () => {
         {/* Synchronized Mongolian Subtitles */}
         {subtitlesOn && (
           <div
-            className={`pointer-events-none absolute left-1/2 -translate-x-1/2 z-20 w-[min(780px,92%)] text-center transition-all duration-300 ${
+            className={`pointer-events-none absolute left-1/2 -translate-x-1/2 z-20 w-[min(820px,92%)] text-center transition-all duration-300 ${
               dockCollapsed ? 'bottom-12' : 'bottom-32 sm:bottom-28'
             }`}
           >
@@ -703,7 +828,7 @@ export const DocumentaryAnimationView: React.FC = () => {
         )}
 
         {/* Collapsible Bottom Control Dock */}
-        <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-30 w-[min(940px,95%)] flex flex-col items-center">
+        <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-30 w-[min(980px,96%)] flex flex-col items-center">
           <button
             type="button"
             onClick={() => setDockCollapsed((p) => !p)}
@@ -724,8 +849,12 @@ export const DocumentaryAnimationView: React.FC = () => {
 
           {!dockCollapsed && (
             <div className="w-full rounded-xl bg-[#06101F]/92 border border-slate-700/80 p-2.5 sm:p-3 text-white space-y-2.5 shadow-2xl">
-              <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
-                {DOCUMENTARY_SCENES.map((sc, idx) => {
+              <div
+                className={`grid gap-1.5 ${
+                  scenes.length === 7 ? 'grid-cols-2 sm:grid-cols-7' : 'grid-cols-3 sm:grid-cols-6'
+                }`}
+              >
+                {scenes.map((sc, idx) => {
                   const isCurrent = idx === sceneIdx;
                   return (
                     <button
@@ -742,11 +871,7 @@ export const DocumentaryAnimationView: React.FC = () => {
                         {sc.timeRangeLabel}
                       </div>
                       <div className="text-[11px] font-medium truncate">
-                        {sc.id === 'scene-1'
-                          ? 'Өвлийн Улаанбаатар'
-                          : sc.id === 'scene-6'
-                          ? 'Эцсийн мессеж'
-                          : sc.title}
+                        {sc.index === scenes.length - 1 ? 'Эцсийн мессеж' : sc.title}
                       </div>
                     </button>
                   );
@@ -787,9 +912,9 @@ export const DocumentaryAnimationView: React.FC = () => {
                   <button
                     type="button"
                     onClick={() =>
-                      jumpToScene(Math.min(DOCUMENTARY_SCENES.length - 1, sceneIdx + 1), isPlaying)
+                      jumpToScene(Math.min(scenes.length - 1, sceneIdx + 1), isPlaying)
                     }
-                    disabled={sceneIdx === DOCUMENTARY_SCENES.length - 1}
+                    disabled={sceneIdx === scenes.length - 1}
                     aria-label="Дараагийн үзэгдэл"
                     className="p-1.5 rounded-md border border-slate-700 text-slate-200 hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
                   >
@@ -806,7 +931,7 @@ export const DocumentaryAnimationView: React.FC = () => {
                   </button>
 
                   <span className="font-mono-data text-xs text-slate-300 ml-1 whitespace-nowrap">
-                    {formatTimeSec(elapsedGlobalSec)} / {formatTimeSec(TOTAL_DOCUMENTARY_DURATION)}
+                    {formatTimeSec(elapsedGlobalSec)} / {formatTimeSec(activeFilm.totalDuration)}
                   </span>
                 </div>
 
