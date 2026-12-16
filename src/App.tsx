@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import { BookReaderView } from './components/BookReaderView';
-import { DocumentaryAnimationView } from './components/DocumentaryAnimationView';
 import { GlossaryView } from './components/GlossaryView';
 import { Header } from './components/Header';
 import { HomeView } from './components/HomeView';
@@ -74,8 +73,6 @@ export default function App() {
       <Header activeSection={activeSection} onNavigate={handleNavigate} />
 
       <main className="flex-1">
-        {activeSection === 'animation' && <DocumentaryAnimationView />}
-
         {activeSection === 'home' && (
           <HomeView
             onStartReading={(chapterId) => handleNavigate('chapters', chapterId || 'chapter-1')}
@@ -111,13 +108,6 @@ export default function App() {
             Агаарын Бохирдол — Шинжлэх ухаан ба байгаль орчны боловсролын 3D цахим ном
           </p>
           <div className="flex items-center gap-5">
-            <button
-              type="button"
-              onClick={() => handleNavigate('animation')}
-              className="hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
-            >
-              3D Анимаци
-            </button>
             <button
               type="button"
               onClick={() => handleNavigate('chapters', 'chapter-1')}
